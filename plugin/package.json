@@ -1,0 +1,18 @@
+{
+  "name": "@local/dsh-agy-orchestrator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Antigravity CLI (agy) orchestration tools: delegate heavy tasks, open the agy TUI for direct interaction, and audit runs.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "dependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@deepseek-ai/schemastery": "~3.19.0"
+  },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

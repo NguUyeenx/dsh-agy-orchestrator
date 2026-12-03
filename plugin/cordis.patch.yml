@@ -1,0 +1,17 @@
+- insert:
+    - id: agy-orchestrator
+      name: '@local/dsh-agy-orchestrator'
+      # driverPath/logPath default to files next to index.js (portable bundle).
+      # Override here only if you move agy-driver.ps1, e.g.:
+      # config:
+      #   driverPath: 'C:\path\to\agy-driver.ps1'
+    - id: agy-terminal-seam
+      name: '@deepseek-ai/dsh-terminal'
+    - id: agy-terminal-panel
+      name: '@deepseek-ai/dsh-terminal-panel'
+      config:
+        preferredShells:
+          - pwsh
+          - powershell
+    - id: agy-sidebar-terminal
+      name: '@deepseek-ai/dsh-client-ui-sidebar-terminal'

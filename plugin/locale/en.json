@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agy orchestrator",
+    "description": "Drive the Antigravity CLI (agy) from the agent: delegate heavy tasks headless, open the agy TUI for direct interaction, and audit every run's tokens and refusals."
+  }
+}

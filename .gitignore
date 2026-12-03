@@ -1,0 +1,12 @@
+# dependencies
+node_modules/
+
+# runtime / local artifacts
+*.log
+agy-runs.log
+.agy-last-result.json
+*.json.tmp
+
+# OS
+Thumbs.db
+.DS_Store
