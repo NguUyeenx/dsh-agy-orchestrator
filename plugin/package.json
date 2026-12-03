@@ -1,18 +1,44 @@
 {
   "name": "@local/dsh-agy-orchestrator",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Antigravity CLI (agy) orchestration tools: delegate heavy tasks, open the agy TUI for direct interaction, and audit runs.",
+  "description": "Antigravity CLI (agy) Super-Orchestrator v3 for DeepSeek Harness: Live stream-json Mission Control tab, compact 3-layer model picker, Auto-Pilot (Sticky Workspace Cache, Timeout Auto-Resume, Quota Failover), background jobs, Map-Reduce Swarm, Cross-Family Verify, and Git Worktree Diff Cards.",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
-  "files": ["index.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/*.js",
+    "schemas/*.json",
+    "agy-driver.ps1",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
   "dependencies": {
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
     "@deepseek-ai/schemastery": "~3.19.0"
   },
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ],
+      "platform": "web"
+    },
+    "manifestVersion": 1
+  }
 }

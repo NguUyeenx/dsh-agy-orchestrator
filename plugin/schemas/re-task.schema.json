@@ -1,0 +1,89 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RE Task Result",
+  "description": "Structured result contract for Antigravity (agy) reverse-engineering runs, consumed by DSH via --json-schema.",
+  "type": "object",
+  "required": ["target", "verdict"],
+  "properties": {
+    "target": {
+      "type": "object",
+      "required": ["path", "arch"],
+      "properties": {
+        "path": { "type": "string" },
+        "file_format": { "type": "string" },
+        "arch": { "type": "string" },
+        "sha256": { "type": "string" },
+        "size_bytes": { "type": "integer" }
+      }
+    },
+    "triage": {
+      "type": "object",
+      "properties": {
+        "packed": { "type": "boolean" },
+        "packer_hint": { "type": "string" },
+        "entropy": { "type": "number" },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "va": { "type": "string" },
+              "size": { "type": "string" },
+              "entropy": { "type": "number" },
+              "permissions": { "type": "string" }
+            }
+          }
+        },
+        "imports_of_interest": { "type": "array", "items": { "type": "string" } },
+        "strings_of_interest": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "address": { "type": "string" },
+          "signature": { "type": "string" },
+          "role": { "type": "string" },
+          "pseudocode": { "type": "string" }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": { "enum": ["info", "low", "medium", "high", "critical"] },
+          "type": { "type": "string" },
+          "address": { "type": "string" },
+          "description": { "type": "string" },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "iocs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": { "enum": ["url", "domain", "ip", "mutex", "registry", "file", "pipe", "other"] },
+          "value": { "type": "string" }
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["summary", "confidence"],
+      "properties": {
+        "summary": { "type": "string" },
+        "confidence": { "enum": ["low", "medium", "high"] },
+        "capabilities": { "type": "array", "items": { "type": "string" } },
+        "next_steps": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

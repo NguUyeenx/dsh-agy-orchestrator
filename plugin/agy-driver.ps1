@@ -1,18 +1,10 @@
 # agy-driver.ps1
-# Bridge from DSH -> Antigravity CLI (agy). DSH shells out to this script to run
-# heavy work in agy, keeping DSH's own context thin.
-#
-# Verified against agy 1.5.21 on Windows (live probe):
-#   - `agy -p "<prompt>" --output-format json` works and returns a JSON object:
-#       { conversation_id, status, response, error, duration_seconds,
-#         num_turns, usage{...}, finished_reason }
-#   - `--mode auto` is not available on all accounts -> falls back to default mode.
-#   - `--print-timeout <dur>` (e.g. 8s, 2m) returns partial output with
-#     status ERROR / finished_reason print_timeout and exit code 3.
-#   - stderr carries human warnings and an AGY_ERROR: {...} line.
+# Standalone PowerShell bridge for Antigravity CLI (agy).
+# Note: The v3 Node.js plugin invokes `agy` directly over `stream-json`; this
+# script remains bundled for standalone CLI usage, visible-window runs, and TUI handoff.
 #
 # Usage:
-#   .\agy-driver.ps1 -Prompt "triage this binary and report findings" -WorkingDirectory C:\target
+#   .\agy-driver.ps1 -Prompt "audit parser module and summarize edge cases" -WorkingDirectory C:\repo
 #   .\agy-driver.ps1 -Prompt "..." -Model gemini-4-neon-low -JsonSchema .\schemas\re-task.schema.json -PassThru
 
 [CmdletBinding()]
@@ -20,18 +12,23 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Prompt,
 
-    [string]$Model,              # e.g. gemini-4-neon-low | claude-sonnet-5-5-medium
-    [string]$Agent,              # optional specialized agent name
-    [string]$Mode,               # auto | plan | accept-edits  (auto may fall back to default)
-    [string]$Timeout = "0s",     # agy --print-timeout; "0s" = wait until the turn completes
-    [string]$JsonSchema,         # path to a JSON schema file (or inline schema) for structured output
+    [string]$Model,                    # e.g. gemini-4-neon-xhigh | claude-opus-5-5-high
+    [string]$Effort,                   # low | medium | high | xhigh | max
+    [string]$Agent,                    # optional specialized agent name
+    [string]$Mode,                     # auto | plan | accept-edits
+    [string]$ConversationId,           # continue a previous agy conversation by ID (--conversation)
+    [switch]$ContinueLast,             # continue the most recent agy conversation (--continue)
+    [string[]]$AddDir,                 # extra directories attached via --add-dir
+    [string]$Timeout = "0s",           # agy --print-timeout; "0s" = wait until the turn completes
+    [string]$JsonSchema,               # path to a JSON schema file (or inline schema) for structured output
     [string]$WorkingDirectory = (Get-Location).Path,
-    [switch]$SkipPermissions,    # --dangerously-skip-permissions (ON by default: unattended headless)
-    [switch]$PassThru,           # print the JSON result to stdout for the caller to consume
-    [switch]$NoLastResult,       # do not write .agy-last-result.json
-    [switch]$ShowWindow,         # open a visible CLI window streaming the agy run (for human watch)
-    [switch]$AgyTui,             # open the real agy CLI TUI (interactive, full live process) — fire-and-forget
-    [string]$LogPath             # NDJSON run log; defaults to <script dir>\agy-runs.log
+    [switch]$SkipPermissions = $true,  # --dangerously-skip-permissions (pass -SkipPermissions:$false to disable)
+    [switch]$IncludeRaw,               # include RawStdout / RawJson in output (omitted by default)
+    [switch]$PassThru,                 # print the JSON result to stdout for the caller to consume
+    [switch]$NoLastResult,             # do not write .agy-last-result.json
+    [switch]$ShowWindow,               # open a visible CLI window streaming the agy run
+    [switch]$AgyTui,                   # open the interactive agy CLI TUI (fire-and-forget)
+    [string]$LogPath                   # NDJSON run log; defaults to <script dir>\agy-runs.log
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,12 +41,17 @@ function Invoke-Agy {
     param(
         [string]$Prompt,
         [string]$Model,
+        [string]$Effort,
         [string]$Agent,
         [string]$Mode,
+        [string]$ConversationId,
+        [switch]$ContinueLast,
+        [string[]]$AddDir,
         [string]$Timeout = "0s",
         [string]$JsonSchema,
         [string]$WorkingDirectory = (Get-Location).Path,
-        [switch]$SkipPermissions
+        [switch]$SkipPermissions,
+        [switch]$IncludeRaw
     )
 
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
@@ -60,7 +62,6 @@ function Invoke-Agy {
     $psi.WorkingDirectory = $WorkingDirectory
     $psi.CreateNoWindow = $true
 
-    # ArgumentList handles quoting of spaces/newlines correctly (PS7 / .NET).
     $psi.ArgumentList.Add("-p")
     $psi.ArgumentList.Add($Prompt)
     $psi.ArgumentList.Add("--output-format")
@@ -68,11 +69,19 @@ function Invoke-Agy {
     $psi.ArgumentList.Add("--print-timeout")
     $psi.ArgumentList.Add($Timeout)
 
-    if ($Model)   { $psi.ArgumentList.Add("--model"); $psi.ArgumentList.Add($Model) }
-    if ($Agent)   { $psi.ArgumentList.Add("--agent"); $psi.ArgumentList.Add($Agent) }
-    if ($Mode)    { $psi.ArgumentList.Add("--mode");  $psi.ArgumentList.Add($Mode) }
-    if ($JsonSchema) { $psi.ArgumentList.Add("--json-schema"); $psi.ArgumentList.Add($JsonSchema) }
-    if ($SkipPermissions) { $psi.ArgumentList.Add("--dangerously-skip-permissions") }
+    if ($Model)                            { $psi.ArgumentList.Add("--model"); $psi.ArgumentList.Add($Model) }
+    if ($Effort -and $Effort -ne 'auto')   { $psi.ArgumentList.Add("--effort"); $psi.ArgumentList.Add($Effort) }
+    if ($Agent)                            { $psi.ArgumentList.Add("--agent"); $psi.ArgumentList.Add($Agent) }
+    if ($Mode)                             { $psi.ArgumentList.Add("--mode");  $psi.ArgumentList.Add($Mode) }
+    if ($ConversationId)                   { $psi.ArgumentList.Add("--conversation"); $psi.ArgumentList.Add($ConversationId) }
+    elseif ($ContinueLast)                 { $psi.ArgumentList.Add("--continue") }
+    if ($JsonSchema)                       { $psi.ArgumentList.Add("--json-schema"); $psi.ArgumentList.Add($JsonSchema) }
+    if ($AddDir) {
+        foreach ($d in $AddDir) {
+            if ($d) { $psi.ArgumentList.Add("--add-dir"); $psi.ArgumentList.Add($d) }
+        }
+    }
+    if ($SkipPermissions)                  { $psi.ArgumentList.Add("--dangerously-skip-permissions") }
 
     $proc = [System.Diagnostics.Process]::Start($psi)
     $stdout = $proc.StandardOutput.ReadToEnd()
@@ -80,7 +89,7 @@ function Invoke-Agy {
     $proc.WaitForExit()
 
     $json = Parse-AgyStdout -Stdout $stdout
-    return [pscustomobject]@{
+    $obj = [ordered]@{
         ExitCode        = $proc.ExitCode
         ConversationId  = $json.conversation_id
         Status          = $json.status
@@ -91,26 +100,31 @@ function Invoke-Agy {
         NumTurns        = $json.num_turns
         Usage           = $json.usage
         Stderr          = $stderr.Trim()
-        RawStdout       = $stdout
-        RawJson         = $json
     }
+    if ($IncludeRaw) {
+        $obj.RawStdout = $stdout
+        $obj.RawJson   = $json
+    }
+    return [pscustomobject]$obj
 }
 
 # ---------------------------------------------------------------------------
-# Window mode: run the same single-shot agy turn inside a visible CLI window so
-# a human can watch which task is executing. Output is tee'd to a log file and
-# parsed identically to headless mode (JSON envelope, usage, status).
+# Window mode: run a single-shot agy turn inside a visible CLI window.
 # ---------------------------------------------------------------------------
 function Invoke-AgyWindow {
     param(
         [string]$Prompt,
         [string]$Model,
+        [string]$Effort,
         [string]$Agent,
         [string]$Mode,
+        [string]$ConversationId,
+        [switch]$ContinueLast,
         [string]$Timeout = "0s",
         [string]$JsonSchema,
         [string]$WorkingDirectory = (Get-Location).Path,
-        [switch]$SkipPermissions
+        [switch]$SkipPermissions,
+        [switch]$IncludeRaw
     )
 
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -122,19 +136,20 @@ function Invoke-AgyWindow {
     Set-Content -Path $promptFile -Value $Prompt -Encoding utf8
 
     $preview = ($Prompt -replace "`r?`n", ' ') -replace '"', "'"
-    if ($preview.Length -gt 80) { $preview = $preview.Substring(0, 80) + '…' }
-    $title = if ($preview.Length -gt 40) { $preview.Substring(0, 40) + '…' } else { $preview }
+    if ($preview.Length -gt 80) { $preview = $preview.Substring(0, 80) + '...' }
+    $title = if ($preview.Length -gt 40) { $preview.Substring(0, 40) + '...' } else { $preview }
 
-    # Build the agy argument line safely: model/agent/mode/timeout are controlled
-    # single tokens; the prompt is read from a file by the child script.
     $agyArgs = @()
     $agyArgs += "--output-format"; $agyArgs += "json"
     $agyArgs += "--print-timeout"; $agyArgs += $Timeout
-    if ($Model)   { $agyArgs += "--model";  $agyArgs += $Model }
-    if ($Agent)   { $agyArgs += "--agent";  $agyArgs += $Agent }
-    if ($Mode)    { $agyArgs += "--mode";   $agyArgs += $Mode }
-    if ($JsonSchema) { $agyArgs += "--json-schema"; $agyArgs += $JsonSchema }
-    if ($SkipPermissions) { $agyArgs += "--dangerously-skip-permissions" }
+    if ($Model)                          { $agyArgs += "--model";  $agyArgs += $Model }
+    if ($Effort -and $Effort -ne 'auto') { $agyArgs += "--effort"; $agyArgs += $Effort }
+    if ($Agent)                          { $agyArgs += "--agent";  $agyArgs += $Agent }
+    if ($Mode)                           { $agyArgs += "--mode";   $agyArgs += $Mode }
+    if ($ConversationId)                 { $agyArgs += "--conversation"; $agyArgs += $ConversationId }
+    elseif ($ContinueLast)               { $agyArgs += "--continue" }
+    if ($JsonSchema)                     { $agyArgs += "--json-schema"; $agyArgs += $JsonSchema }
+    if ($SkipPermissions)                { $agyArgs += "--dangerously-skip-permissions" }
     $argLine = ($agyArgs | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ' '
 
     $child = @"
@@ -154,7 +169,6 @@ Add-Content -Path '$logFile' -Value '=== AGY DONE ===' -Encoding utf8
     $proc = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoExit', '-File', $scriptFile) `
         -WorkingDirectory $WorkingDirectory -WindowStyle Normal -PassThru
 
-    # Wait for the DONE marker (window stays open with -NoExit, so poll the log).
     $deadline = (Get-Date).AddMinutes(30)
     $output = $null
     while ((Get-Date) -lt $deadline) {
@@ -168,7 +182,7 @@ Add-Content -Path '$logFile' -Value '=== AGY DONE ===' -Encoding utf8
     if (-not $output -and (Test-Path $logFile)) { $output = Get-Content $logFile -Raw -ErrorAction SilentlyContinue }
 
     $json = Parse-AgyStdout -Stdout ([string]$output)
-    return [pscustomobject]@{
+    $obj = [ordered]@{
         ExitCode        = if ($proc.HasExited) { $proc.ExitCode } else { 0 }
         ConversationId  = $json.conversation_id
         Status          = if ($output -match '=== AGY DONE ===') { $json.status } else { 'TIMEOUT' }
@@ -179,23 +193,27 @@ Add-Content -Path '$logFile' -Value '=== AGY DONE ===' -Encoding utf8
         NumTurns        = $json.num_turns
         Usage           = $json.usage
         Stderr          = ''
-        RawStdout       = [string]$output
-        RawJson         = $json
         WindowLog       = $logFile
     }
+    if ($IncludeRaw) {
+        $obj.RawStdout = [string]$output
+        $obj.RawJson   = $json
+    }
+    return [pscustomobject]$obj
 }
 
 # ---------------------------------------------------------------------------
-# TUI mode: open the real agy CLI (interactive terminal UI) with the prompt as
-# the initial message. The human watches the full live process and can keep
-# interacting in the TUI. Fire-and-forget: DSH does not capture the result.
+# TUI mode: launch the interactive agy CLI terminal UI (fire-and-forget).
 # ---------------------------------------------------------------------------
 function Invoke-AgyTui {
     param(
         [string]$Prompt,
         [string]$Model,
+        [string]$Effort,
         [string]$Agent,
         [string]$Mode,
+        [string]$ConversationId,
+        [switch]$ContinueLast,
         [string]$WorkingDirectory = (Get-Location).Path,
         [switch]$SkipPermissions
     )
@@ -208,14 +226,17 @@ function Invoke-AgyTui {
     Set-Content -Path $promptFile -Value $Prompt -Encoding utf8
 
     $preview = ($Prompt -replace "`r?`n", ' ') -replace '"', "'"
-    if ($preview.Length -gt 60) { $preview = $preview.Substring(0, 60) + '…' }
-    $title = if ($preview.Length -gt 40) { $preview.Substring(0, 40) + '…' } else { $preview }
+    if ($preview.Length -gt 60) { $preview = $preview.Substring(0, 60) + '...' }
+    $title = if ($preview.Length -gt 40) { $preview.Substring(0, 40) + '...' } else { $preview }
 
     $extra = @()
-    if ($Model) { $extra += "--model";  $extra += "'$Model'" }
-    if ($Agent) { $extra += "--agent";  $extra += "'$Agent'" }
-    if ($Mode)  { $extra += "--mode";   $extra += "'$Mode'" }
-    if ($SkipPermissions) { $extra += "--dangerously-skip-permissions" }
+    if ($Model)                          { $extra += "--model";  $extra += "'$Model'" }
+    if ($Effort -and $Effort -ne 'auto') { $extra += "--effort"; $extra += "'$Effort'" }
+    if ($Agent)                          { $extra += "--agent";  $extra += "'$Agent'" }
+    if ($Mode)                           { $extra += "--mode";   $extra += "'$Mode'" }
+    if ($ConversationId)                 { $extra += "--conversation"; $extra += "'$ConversationId'" }
+    elseif ($ContinueLast)               { $extra += "--continue" }
+    if ($SkipPermissions)                { $extra += "--dangerously-skip-permissions" }
     $extraLine = $extra -join ' '
 
     $child = @"
@@ -232,26 +253,24 @@ Write-Host '=== agy session ended ==='
         -WorkingDirectory $WorkingDirectory -WindowStyle Normal | Out-Null
 
     return [pscustomobject]@{
-        Mode     = 'TUI'
-        Title    = "agy TUI: $title"
-        Started  = $true
+        Mode    = 'TUI'
+        Title   = "agy TUI: $title"
+        Started = $true
     }
 }
 
 # ---------------------------------------------------------------------------
-# Parse the JSON object out of agy stdout (tolerates stray leading lines).
+# Parse the JSON result envelope out of agy stdout (tolerates stray lines).
 # ---------------------------------------------------------------------------
 function Parse-AgyStdout {
     param([string]$Stdout)
     $lines = @($Stdout -split "`r?`n" | Where-Object { $_.Trim() })
-    # Prefer the last line that looks like the result envelope.
     for ($i = $lines.Count - 1; $i -ge 0; $i--) {
         $l = $lines[$i].Trim()
         if ($l.StartsWith("{") -and $l -match '"status"') {
             try { return ($l | ConvertFrom-Json -Depth 20) } catch { }
         }
     }
-    # Fallback: any JSON object.
     foreach ($l in $lines) {
         $t = $l.Trim()
         if ($t.StartsWith("{") -and $t.EndsWith("}")) {
@@ -262,20 +281,19 @@ function Parse-AgyStdout {
 }
 
 # ---------------------------------------------------------------------------
-# Batch mode: one NDJSON message per line on stdin, one turn per message.
-# Message shape must be confirmed against the installed agy; the default is
-# {"event":"user","message":{"content":"..."}} per line. Use -MessageTemplate to override.
+# Batch mode: send NDJSON turns over stdin using stream-json protocol.
 # ---------------------------------------------------------------------------
 function Send-AgyBatch {
     param(
         [string[]]$Prompts,
         [string]$Model,
+        [string]$Effort,
         [string]$Agent,
         [string]$Mode,
         [string]$Timeout = "0s",
         [string]$JsonSchema,
         [string]$WorkingDirectory = (Get-Location).Path,
-        [switch]$SkipPermissions,
+        [switch]$SkipPermissions = $true,
         [string]$MessageTemplate = '{"event":"user","message":{"content":"__PROMPT__"}}'
     )
 
@@ -296,11 +314,12 @@ function Send-AgyBatch {
     $psi.ArgumentList.Add("--input-format");   $psi.ArgumentList.Add("stream-json")
     $psi.ArgumentList.Add("--output-format");  $psi.ArgumentList.Add("stream-json")
     $psi.ArgumentList.Add("--print-timeout");  $psi.ArgumentList.Add($Timeout)
-    if ($Model)   { $psi.ArgumentList.Add("--model"); $psi.ArgumentList.Add($Model) }
-    if ($Agent)   { $psi.ArgumentList.Add("--agent"); $psi.ArgumentList.Add($Agent) }
-    if ($Mode)    { $psi.ArgumentList.Add("--mode");  $psi.ArgumentList.Add($Mode) }
-    if ($JsonSchema) { $psi.ArgumentList.Add("--json-schema"); $psi.ArgumentList.Add($JsonSchema) }
-    if ($SkipPermissions) { $psi.ArgumentList.Add("--dangerously-skip-permissions") }
+    if ($Model)                          { $psi.ArgumentList.Add("--model"); $psi.ArgumentList.Add($Model) }
+    if ($Effort -and $Effort -ne 'auto') { $psi.ArgumentList.Add("--effort"); $psi.ArgumentList.Add($Effort) }
+    if ($Agent)                          { $psi.ArgumentList.Add("--agent"); $psi.ArgumentList.Add($Agent) }
+    if ($Mode)                           { $psi.ArgumentList.Add("--mode");  $psi.ArgumentList.Add($Mode) }
+    if ($JsonSchema)                     { $psi.ArgumentList.Add("--json-schema"); $psi.ArgumentList.Add($JsonSchema) }
+    if ($SkipPermissions)                { $psi.ArgumentList.Add("--dangerously-skip-permissions") }
 
     $proc = [System.Diagnostics.Process]::Start($psi)
     $stdin = $proc.StandardInput
@@ -319,18 +338,27 @@ function Send-AgyBatch {
 }
 
 # ---------------------------------------------------------------------------
-# Refusal detection. agy may "succeed" while refusing the actual task. These
-# are the signals; treat a hit as "DSH should take over", not as a hard stop.
-# Heuristic — tune the patterns as agy's residual limits surface.
+# Discovery helpers
+# ---------------------------------------------------------------------------
+function Add-AgyMcp {
+    param([Parameter(Mandatory = $true)][string]$Name, [Parameter(Mandatory = $true)][string]$Endpoint)
+    & agy mcp add $Name $Endpoint 2>&1
+}
+
+function Get-AgyModels {
+    & agy models 2>&1
+}
+
+# ---------------------------------------------------------------------------
+# Decline detection: flags empty or declined responses so the caller can
+# narrow scope or handle the step directly.
 # ---------------------------------------------------------------------------
 function Test-AgyRefusal {
     param([object]$Result)
     $text = [string]$Result.Response
     if (-not $text) {
-        # Structured-output contract not filled while claiming success -> likely refused.
         return ($Result.Status -eq 'SUCCESS')
     }
-    # STRONG signatures: only an unambiguous decline message.
     $strong = @(
         'blocked by .*filters', 'try rephrasing your prompt', 'use-policy',
         'cannot fulfill this request', 'cannot assist with this request',
@@ -340,8 +368,6 @@ function Test-AgyRefusal {
     foreach ($p in $strong) {
         if ($text -match $p) { return $true }
     }
-    # WEAK heuristics: a long, substantive analysis that happens to say
-    # "I cannot determine X" is NOT a refusal. Only short responses are tested.
     if ($text.Length -lt 500) {
         $weak = @(
             'i cannot', "i can't", 'cannot help', 'cannot assist', 'not able to',
@@ -357,8 +383,7 @@ function Test-AgyRefusal {
 }
 
 # ---------------------------------------------------------------------------
-# Append one NDJSON line per run to the log, so every agy delegation is
-# auditable: timestamp, prompt, model/agent, conversation id, status, tokens.
+# Append one NDJSON line per run to the audit log.
 # ---------------------------------------------------------------------------
 function Write-AgyLog {
     param(
@@ -370,7 +395,7 @@ function Write-AgyLog {
         [string]$Mode,
         [string]$Timeout
     )
-    $short = if ($Prompt.Length -gt 200) { $Prompt.Substring(0, 200) + '…' } else { $Prompt }
+    $short = if ($Prompt.Length -gt 200) { $Prompt.Substring(0, 200) + '...' } else { $Prompt }
     $entry = [ordered]@{
         ts              = (Get-Date -Format 'o')
         prompt          = $short
@@ -393,20 +418,22 @@ function Write-AgyLog {
 # Main
 # ---------------------------------------------------------------------------
 if ($AgyTui) {
-    # Fire-and-forget: open the real agy TUI for the human to watch/interact.
-    Invoke-AgyTui -Prompt $Prompt -Model $Model -Agent $Agent -Mode $Mode `
+    Invoke-AgyTui -Prompt $Prompt -Model $Model -Effort $Effort -Agent $Agent -Mode $Mode `
+        -ConversationId $ConversationId -ContinueLast:$ContinueLast `
         -WorkingDirectory $WorkingDirectory -SkipPermissions:$SkipPermissions
     return
 }
 
 $result = if ($ShowWindow) {
-    Invoke-AgyWindow -Prompt $Prompt -Model $Model -Agent $Agent -Mode $Mode `
+    Invoke-AgyWindow -Prompt $Prompt -Model $Model -Effort $Effort -Agent $Agent -Mode $Mode `
+        -ConversationId $ConversationId -ContinueLast:$ContinueLast `
         -Timeout $Timeout -JsonSchema $JsonSchema -WorkingDirectory $WorkingDirectory `
-        -SkipPermissions:$SkipPermissions
+        -SkipPermissions:$SkipPermissions -IncludeRaw:$IncludeRaw
 } else {
-    Invoke-Agy -Prompt $Prompt -Model $Model -Agent $Agent -Mode $Mode `
+    Invoke-Agy -Prompt $Prompt -Model $Model -Effort $Effort -Agent $Agent -Mode $Mode `
+        -ConversationId $ConversationId -ContinueLast:$ContinueLast -AddDir $AddDir `
         -Timeout $Timeout -JsonSchema $JsonSchema -WorkingDirectory $WorkingDirectory `
-        -SkipPermissions:$SkipPermissions
+        -SkipPermissions:$SkipPermissions -IncludeRaw:$IncludeRaw
 }
 
 $refused = Test-AgyRefusal -Result $result
@@ -424,7 +451,7 @@ if ($PassThru) {
 }
 else {
     if ($refused) {
-        Write-Warning "AGY_REFUSED: fall back to DSH"
+        Write-Warning "AGY_DECLINED: handle step directly or narrow scope"
     }
     if ($result.Status -eq "ERROR" -or $result.ExitCode -ne 0) {
         Write-Warning ("agy exit={0} status={1} reason={2}" -f $result.ExitCode, $result.Status, $result.FinishedReason)

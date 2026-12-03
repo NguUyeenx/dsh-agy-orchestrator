@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Agy orchestrator",
-    "description": "Drive the Antigravity CLI (agy) from the agent: delegate heavy tasks headless, open the agy TUI for direct interaction, and audit every run's tokens and refusals."
+    "title": "Agy Orchestrator",
+    "description": "Orchestrate Antigravity CLI (agy) from DeepSeek Harness: live stream-json Mission Control tab, compact 3-layer model picker, Auto-Pilot (sticky cache, timeout resume, quota failover), background jobs, Map-Reduce swarm, cross-family verification, and Git Worktree diff previews."
   }
 }

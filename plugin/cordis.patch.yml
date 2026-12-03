@@ -1,10 +1,15 @@
 - insert:
     - id: agy-orchestrator
       name: '@local/dsh-agy-orchestrator'
-      # driverPath/logPath default to files next to index.js (portable bundle).
-      # Override here only if you move agy-driver.ps1, e.g.:
+      # Portable defaults: logPath, artifactDir, and driverPath resolve relative to index.js.
+      # Model selection and Auto-Pilot settings can also be changed live from the DSH header
+      # capsule, the plugin Settings panel, or via the `agy_model` tool.
       # config:
-      #   driverPath: 'C:\path\to\agy-driver.ps1'
+      #   modelMode: auto          # auto | pinned | preferred
+      #   selectedModel: ''        # e.g. gemini-4-neon-xhigh | claude-opus-5-5-high
+      #   selectedEffort: auto     # auto | low | medium | high | xhigh | max
+      #   autoQuotaFallback: true
+      #   autoResumeOnTimeout: true
     - id: agy-terminal-seam
       name: '@deepseek-ai/dsh-terminal'
     - id: agy-terminal-panel

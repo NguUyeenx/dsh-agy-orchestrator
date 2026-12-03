@@ -5,7 +5,12 @@ node_modules/
 *.log
 agy-runs.log
 .agy-last-result.json
+.agy-artifacts/
+*.patch
+*.tmp
 *.json.tmp
+.env
+.env.*
 
 # OS
 Thumbs.db
